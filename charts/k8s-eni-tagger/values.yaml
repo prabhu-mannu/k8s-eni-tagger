@@ -144,9 +144,12 @@ config:
   allowSharedENITagging: false
   # Enable in-memory ENI caching (cached until pod deletion)
   enableENICache: true
-  # Scope ENI lookups to a single VPC (strongly recommended: private IPs are
+  # Optional: scope ENI lookups to a single VPC (recommended: private IPs are
   # not unique across VPCs in a region). Example: vpc-0abc1234567890def
   vpcID: ""
+  # Auto-detect the VPC ID from EC2 instance metadata when vpcID is empty.
+  # Best-effort: off EC2 the controller runs without VPC scoping.
+  autoDetectVPCID: true
   # AWS API rate limit (requests per second)
   awsRateLimitQPS: 10
   # AWS API rate limit burst size

@@ -122,12 +122,26 @@ func main() {
 		QPS:   cfg.AWSRateLimitQPS,
 		Burst: cfg.AWSRateLimitBurst,
 	}
+	// VPC scoping is optional. When --vpc-id is not set, try to auto-detect
+	// it from instance metadata (unless disabled); off EC2 this fails fast
+	// and the controller runs with unscoped lookups.
+	vpcID := cfg.VPCID
+	if vpcID == "" && cfg.AutoDetectVPCID {
+		detected, err := aws.DiscoverVPCID(ctx)
+		if err != nil {
+			setupLog.Info("VPC ID auto-detection failed (not running on EC2?), continuing without VPC scoping", "reason", err.Error())
+		} else {
+			vpcID = detected
+			setupLog.Info("Auto-detected VPC ID from instance metadata", "vpcID", vpcID)
+		}
+	}
+
 	var awsOpts []aws.ClientOption
-	if cfg.VPCID != "" {
-		awsOpts = append(awsOpts, aws.WithVPCID(cfg.VPCID))
-		setupLog.Info("VPC scoping enabled for ENI lookups", "vpcID", cfg.VPCID)
+	if vpcID != "" {
+		awsOpts = append(awsOpts, aws.WithVPCID(vpcID))
+		setupLog.Info("VPC scoping enabled for ENI lookups", "vpcID", vpcID)
 	} else {
-		setupLog.Info("WARNING: no --vpc-id configured; ENI lookups by private IP are not scoped to a VPC and will fail on cross-VPC IP collisions")
+		setupLog.Info("ENI lookups are not scoped to a VPC; lookups matching multiple ENIs across VPCs will fail (set --vpc-id to scope)")
 	}
 	awsClient, err := aws.NewClientWithRateLimiter(ctx, rlConfig, awsOpts...)
 	if err != nil {

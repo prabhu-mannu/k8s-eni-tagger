@@ -742,7 +742,8 @@ reconciliation_duration_seconds > 5s
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--enable-eni-cache` | bool | true | Enable in-memory ENI cache |
-| `--vpc-id` | string | "" | Scope ENI lookups to a single VPC (strongly recommended) |
+| `--vpc-id` | string | "" | Optional: scope ENI lookups to a single VPC |
+| `--auto-detect-vpc-id` | bool | true | Auto-detect VPC ID from instance metadata when unset |
 | `--aws-rate-limit-qps` | float | 10 | AWS API queries per second |
 | `--aws-rate-limit-burst` | int | 20 | AWS API burst requests |
 | `--max-concurrent-reconciles` | int | 1 | Parallel Pod reconciliations |

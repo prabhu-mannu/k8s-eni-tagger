@@ -72,6 +72,9 @@ spec:
         - --aws-rate-limit-qps=${AWS_RATE_LIMIT_QPS}
         - --aws-rate-limit-burst=${AWS_RATE_LIMIT_BURST}
         env:
+        # Not on EC2: disable IMDS so VPC auto-detection fails fast
+        - name: AWS_EC2_METADATA_DISABLED
+          value: "true"
         - name: AWS_ENDPOINT_URL
           value: ${AWS_ENDPOINT_URL}
         - name: AWS_REGION

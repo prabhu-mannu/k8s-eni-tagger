@@ -90,7 +90,8 @@ The controller will apply these tags to the Pod's ENI in AWS.
 | `--subnet-ids`                | `""`                 | Comma-separated list of allowed Subnet IDs.                                  |
 | `--allow-shared-eni-tagging`  | `false`              | Allow tagging of shared ENIs.                                                |
 | `--enable-eni-cache`          | `true`               | Enable in-memory ENI caching.                                                |
-| `--vpc-id`                    | `""`                 | Scope ENI lookups to a single VPC (e.g., `vpc-0abc123`). Strongly recommended: private IPs are not unique across VPCs in a region. |
+| `--vpc-id`                    | `""`                 | Optional: scope ENI lookups to a single VPC (e.g., `vpc-0abc123`). Recommended because private IPs are not unique across VPCs in a region. |
+| `--auto-detect-vpc-id`        | `true`               | Auto-detect the VPC ID from EC2 instance metadata when `--vpc-id` is not set. Best-effort: off EC2 the controller runs without VPC scoping. |
 | `--aws-rate-limit-qps`        | `10`                 | AWS API rate limit (requests per second).                                    |
 | `--aws-rate-limit-burst`      | `20`                 | AWS API rate limit burst.                                                    |
 | `--pprof-bind-address`        | `0` (disabled)       | Address to bind pprof endpoint.                                              |

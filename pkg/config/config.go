@@ -23,9 +23,13 @@ type Config struct {
 	SubnetIDs               []string `mapstructure:"subnet-ids"`
 	AllowSharedENITagging   bool     `mapstructure:"allow-shared-eni-tagging"`
 	EnableENICache          bool     `mapstructure:"enable-eni-cache"`
-	// VPCID scopes ENI lookups to a single VPC. Strongly recommended: private
-	// IPs are not unique across VPCs in a region.
-	VPCID             string  `mapstructure:"vpc-id"`
+	// VPCID scopes ENI lookups to a single VPC (optional). Recommended:
+	// private IPs are not unique across VPCs in a region.
+	VPCID string `mapstructure:"vpc-id"`
+	// AutoDetectVPCID enables discovering the VPC ID from EC2 instance
+	// metadata (IMDS) when --vpc-id is not set. Best-effort: off EC2 the
+	// controller simply runs without VPC scoping.
+	AutoDetectVPCID   bool    `mapstructure:"auto-detect-vpc-id"`
 	AWSRateLimitQPS   float64 `mapstructure:"aws-rate-limit-qps"`
 	AWSRateLimitBurst int     `mapstructure:"aws-rate-limit-burst"`
 	PprofBindAddress  string  `mapstructure:"pprof-bind-address"`
@@ -164,8 +168,9 @@ func defineFlags(v *viper.Viper) {
 	// ENI Cache flags
 	pflag.Bool("enable-eni-cache", true, "Enable in-memory ENI caching (cached until pod deletion).")
 
-	// VPC scoping flag
-	pflag.String("vpc-id", "", "Scope ENI lookups to this VPC ID (e.g., vpc-0abc123). Strongly recommended: private IPs are not unique across VPCs in a region.")
+	// VPC scoping flags
+	pflag.String("vpc-id", "", "Optional: scope ENI lookups to this VPC ID (e.g., vpc-0abc123). Recommended because private IPs are not unique across VPCs in a region.")
+	pflag.Bool("auto-detect-vpc-id", true, "Auto-detect the VPC ID from EC2 instance metadata when --vpc-id is not set. Best-effort: falls back to unscoped lookups off EC2. Set to false to disable.")
 
 	// Rate limiting flags
 	pflag.Float64("aws-rate-limit-qps", 10, "AWS API rate limit (requests per second).")
@@ -198,6 +203,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("allow-shared-eni-tagging", false)
 	v.SetDefault("enable-eni-cache", true)
 	v.SetDefault("vpc-id", "")
+	v.SetDefault("auto-detect-vpc-id", true)
 	v.SetDefault("aws-rate-limit-qps", 10.0)
 	v.SetDefault("aws-rate-limit-burst", 20)
 	v.SetDefault("pprof-bind-address", "0")

@@ -185,7 +185,8 @@ config:
 | `config.subnetIDs` | Comma-separated allowed subnet IDs | `""` |
 | `config.allowSharedENITagging` | Allow tagging shared ENIs (WARNING) | `false` |
 | `config.enableENICache` | Enable in-memory ENI cache | `true` |
-| `config.vpcID` | Scope ENI lookups to a single VPC (strongly recommended) | `""` |
+| `config.vpcID` | Optional: scope ENI lookups to a single VPC | `""` |
+| `config.autoDetectVPCID` | Auto-detect VPC ID from EC2 instance metadata when `vpcID` is empty | `true` |
 | `config.awsRateLimitQPS` | AWS API rate limit (QPS) | `10` |
 | `config.awsRateLimitBurst` | AWS API burst limit | `20` |
 | `config.pprofBindAddress` | Pprof profiling endpoint (0=disabled) | `"0"` |

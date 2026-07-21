@@ -8,7 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **VPC scoping** (`--vpc-id` / `ENI_TAGGER_VPC_ID` / chart `config.vpcID`): scopes all ENI lookups to a single VPC. Strongly recommended — private IPs are not unique across VPCs in a region. Lookups that match multiple ENIs now fail instead of silently picking the first match.
+- **VPC scoping** (`--vpc-id` / `ENI_TAGGER_VPC_ID` / chart `config.vpcID`, optional): scopes all ENI lookups to a single VPC — recommended because private IPs are not unique across VPCs in a region. Lookups that match multiple ENIs now fail instead of silently picking the first match.
+- **VPC auto-detection** (`--auto-detect-vpc-id`, default `true`): when `--vpc-id` is not set, the controller discovers its VPC from EC2 instance metadata (IMDS). Best-effort — off EC2 (or with `AWS_EC2_METADATA_DISABLED=true`) it falls back to unscoped lookups.
 - **Cold-start cache warmup**: on startup the controller resolves all annotated pod IPs with batched `DescribeNetworkInterfaces` calls (up to 200 IPs per call), so restarts cost ~N/200 AWS calls instead of N.
 
 ### Changed

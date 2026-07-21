@@ -20,6 +20,7 @@ ENI_TAGGER_SUBNET_IDS: {{ $c.subnetIDs | quote }}
 ENI_TAGGER_ALLOW_SHARED_ENI_TAGGING: {{ $c.allowSharedENITagging | quote }}
 ENI_TAGGER_ENABLE_ENI_CACHE: {{ $c.enableENICache | quote }}
 ENI_TAGGER_VPC_ID: {{ $c.vpcID | quote }}
+ENI_TAGGER_AUTO_DETECT_VPC_ID: {{ $c.autoDetectVPCID | quote }}
 ENI_TAGGER_AWS_RATE_LIMIT_QPS: {{ $c.awsRateLimitQPS | quote }}
 ENI_TAGGER_AWS_RATE_LIMIT_BURST: {{ $c.awsRateLimitBurst | quote }}
 ENI_TAGGER_PPROF_BIND_ADDRESS: {{ $c.pprofBindAddress | quote }}
