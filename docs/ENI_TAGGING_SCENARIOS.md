@@ -35,7 +35,7 @@ The k8s-eni-tagger controller operates across three layers:
 │ - Pod event watching & filtering                            │
 │ - Annotation parsing & validation                           │
 │ - Tag diff calculation                                      │
-│ - ENI cache (in-memory + optional ConfigMap persistence)   │
+│ - ENI cache (in-memory, batched cold-start warmup)         │
 └─────────────────────────────────────────────────────────────┘
                            ↕
 ┌─────────────────────────────────────────────────────────────┐
@@ -83,12 +83,11 @@ AWS EC2 API calls are:
 - Eliminates redundant AWS calls for the same Pod IP
 - Cleared on controller restart (acceptable trade-off)
 
-**Optional ConfigMap Persistence**
-- Survives controller restarts and leader failovers
-- Warm-starts the cache from previous state
-- Reduces AWS call surge after restarts
-- Defaults to the controller's own namespace (no extra config needed)
-- Can be disabled for resource-constrained environments
+**Cold-Start Warmup**
+- On startup, all annotated pod IPs are resolved with batched
+  DescribeNetworkInterfaces calls (up to 200 IPs per call)
+- A restart with N annotated pods costs ~N/200 AWS calls instead of N
+- No state is persisted anywhere; AWS is always the source of truth
 
 #### Why Not Store Everything on the Pod?
 
@@ -97,9 +96,9 @@ Storing ENI data as Pod annotations seems simpler but has critical limitations:
 | Approach | Pros | Cons |
 |----------|------|------|
 | **Pod Annotation** | Visible, queryable | Pod is ephemeral; loses state on deletion; requires RBAC to update Pods; size limits; API server load |
-| **In-Memory Cache** | Fast, efficient | Lost on restart (mitigated by ConfigMap) |
-| **ConfigMap Cache** | Persists state; survives restarts | Single point of contention; eventual consistency |
-| **Hybrid (Current)** | Fast lookup + durability + low API load | Slight complexity |
+| **In-Memory Cache** | Fast, efficient | Lost on restart |
+| **ConfigMap Cache** | Persists state; survives restarts | Write amplification; 1 MiB size ceiling; contention |
+| **In-Memory + Batched Warmup (Current)** | Fast lookup + cheap restarts + no persisted state | Cache rebuilt on every restart (bounded cost) |
 
 ---
 
@@ -111,7 +110,7 @@ Storing ENI data as Pod annotations seems simpler but has critical limitations:
 1. Parse Configuration
    ├─ AWS credentials/region
    ├─ Rate limits (QPS, burst)
-   ├─ Cache settings (enabled, ConfigMap namespace)
+   ├─ Cache settings (enabled)
    └─ Controller behavior (max concurrent reconciles, dry-run)
 
 2. Connect to Kubernetes
@@ -126,11 +125,11 @@ Storing ENI data as Pod annotations seems simpler but has critical limitations:
 
 4. Initialize ENI Cache
    ├─ Create in-memory cache (empty map)
-   ├─ If ConfigMap enabled:
-   │  └─ Query K8s API for ConfigMap "eni-tagger-cache"
-   │     ├─ Parse JSON entries
-   │     └─ Populate in-memory map
-   └─ Start batch persistence worker goroutine
+   └─ Register cold-start warmup runnable:
+      ├─ List annotated pods after informer sync
+      ├─ Resolve their IPs with batched DescribeNetworkInterfaces
+      │  (up to 200 IPs per call)
+      └─ Seed the in-memory cache
 
 5. Start Controller
    ├─ Open streaming watch on Pod events
@@ -154,7 +153,7 @@ When controller restarts (crash, upgrade, etc.):
                     ↓
 ┌──────────────────────────────────────────────────┐
 │ New Controller Instance Starts                   │
-│ 1. Loads ENI cache from ConfigMap                │
+│ 1. Warms ENI cache via batched AWS lookups       │
 │ 2. Reconnects to Pod watch stream                │
 │ 3. Replays buffered Pod events (~5K events)      │
 └──────────────────────────────────────────────────┘
@@ -171,7 +170,7 @@ Result: Pod tags remain consistent; no data loss
 
 **Key Guarantees:**
 - Pods and their tags in AWS remain unchanged.
-- ConfigMap cache prevents re-hitting AWS for the same IPs.
+- Batched warmup avoids a per-pod AWS call surge after restarts.
 - Event stream ensures no missed Pod changes (within buffer limits).
 
 ---
@@ -570,16 +569,15 @@ Change 2: {"Team":"Platform"} → {"Team":"Dev"}
 
 ## Best Practices
 
-### 1. Use ConfigMap Persistence in Production
+### 1. Scope Lookups to Your VPC
 
 ```yaml
-# Enable for resilience across restarts
+# Private IPs are not unique across VPCs in a region
 controller:
-  enableCacheConfigMap: true
-  podNamespace: kube-system  # ConfigMap location
+  vpcID: vpc-0abc1234567890def
 ```
 
-**Benefit:** Warm cache after restarts reduces AWS call surge.
+**Benefit:** Prevents tagging an ENI in an unrelated VPC on IP collision.
 
 ---
 
@@ -739,30 +737,12 @@ reconciliation_duration_seconds > 5s
 
 ---
 
-### Issue: "ConfigMap Persistence Not Working"
-
-**Verify:**
-```bash
-# ConfigMap should exist
-kubectl get cm eni-tagger-cache -n kube-system
-
-# Check contents
-kubectl get cm eni-tagger-cache -n kube-system -o yaml
-
-# Check logs for load errors
-kubectl logs -n kube-system deploy/k8s-eni-tagger | grep -i configmap
-```
-
----
-
 ## Appendix: Configuration Reference
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--enable-eni-cache` | bool | true | Enable in-memory ENI cache |
-| `--enable-cache-configmap` | bool | false | Persist cache to ConfigMap |
-| `--cache-batch-interval` | duration | 2s | How often to flush ConfigMap updates |
-| `--cache-batch-size` | int | 20 | Cache entries per ConfigMap write |
+| `--vpc-id` | string | "" | Scope ENI lookups to a single VPC (strongly recommended) |
 | `--aws-rate-limit-qps` | float | 10 | AWS API queries per second |
 | `--aws-rate-limit-burst` | int | 20 | AWS API burst requests |
 | `--max-concurrent-reconciles` | int | 1 | Parallel Pod reconciliations |

@@ -21,7 +21,7 @@ Networking defaults to `host.docker.internal:4566` for the controller. When that
 ## Profiles
 
 - **Baseline (default)**: leader election off, cache ConfigMap persistence off.
-- **Full**: set `ENABLE_LEADER_ELECTION=true` and `ENABLE_CACHE_PERSISTENCE=true` before running the runner to exercise HA/cache persistence paths.
+- **Full**: set `ENABLE_LEADER_ELECTION=true` before running the runner to exercise HA paths.
 
 ## Inputs
 
@@ -34,7 +34,7 @@ Key environment variables consumed by the runner:
 - `TEST_POD_IP` / `ENI_PRIVATE_IP` (default `10.0.1.42`)
 - `ANNOTATION_KEY` (default `eni-tagger.io/tags`)
 - `ANNOTATION_VALUE_JSON` (default `{"Team":"platform","CostCenter":"1234"}`)
-- `ENABLE_LEADER_ELECTION`, `ENABLE_CACHE_PERSISTENCE`, `CACHE_BATCH_INTERVAL`, `CACHE_BATCH_SIZE`
+- `ENABLE_LEADER_ELECTION`
 
 ## What the flow validates
 

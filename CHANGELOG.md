@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **VPC scoping** (`--vpc-id` / `ENI_TAGGER_VPC_ID` / chart `config.vpcID`): scopes all ENI lookups to a single VPC. Strongly recommended — private IPs are not unique across VPCs in a region. Lookups that match multiple ENIs now fail instead of silently picking the first match.
+- **Cold-start cache warmup**: on startup the controller resolves all annotated pod IPs with batched `DescribeNetworkInterfaces` calls (up to 200 IPs per call), so restarts cost ~N/200 AWS calls instead of N.
+
+### Changed
+- **Removed experimental ConfigMap cache persistence** (`--enable-cache-configmap`, `--cache-batch-interval`, `--cache-batch-size`, chart `config.enableCacheConfigMap`, the `eni-tagger-cache` ConfigMap, and its RBAC Role). The design had per-entry read-modify-write amplification against the apiserver, a ~1 MiB size ceiling, and unbounded growth of orphaned entries; batched warmup replaces it with no persisted state. The metric `k8s_eni_tagger_cache_persist_dropped_total` is gone. Any leftover `eni-tagger-cache` ConfigMap can be deleted manually.
+- IAM policy example scopes `ec2:CreateTags`/`ec2:DeleteTags` to `arn:aws:ec2:*:*:network-interface/*` instead of all EC2 resources.
+- Pod status condition patches are skipped when nothing changed, and `LastTransitionTime` only advances on real status transitions (previously every reconcile rewrote the condition).
+- Pod informer now strips `managedFields`, reducing controller memory on large clusters.
+- CI workflows pin all GitHub Actions to commit SHAs; the image push moved to a dedicated job so `pull_request` runs no longer carry `packages: write`.
+
+### Fixed
+- Cached ENI tag snapshots are now updated after successful tag/untag operations. Previously the cached tags stayed frozen at first lookup, which disabled hash-based conflict detection on cache hits and could skip deletion-time cleanup.
+- Pod deletion now reads ENI info through the cache instead of always calling AWS, removing a per-pod `DescribeNetworkInterfaces` call during mass deletions.
+- Untag operations no longer retry twice (controller wrapper on top of client retries), which amplified AWS throttling.
+
 ## [0.1.4] - 2025-12-19
 
 ### Added

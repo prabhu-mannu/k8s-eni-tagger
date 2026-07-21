@@ -58,8 +58,6 @@ Environment variables you can set before `make e2e-v2*`:
 - `TEST_POD_IP` (default `10.0.1.42`)
 - `ANNOTATION_KEY` / `ANNOTATION_VALUE_JSON`
 - `ENABLE_LEADER_ELECTION` (`true|false`)
-- `ENABLE_CACHE_PERSISTENCE` (`true|false`)
-- `CACHE_BATCH_INTERVAL` (e.g., `2s`), `CACHE_BATCH_SIZE`
 - `MAX_CONCURRENT_RECONCILES`, `AWS_RATE_LIMIT_QPS`, `AWS_RATE_LIMIT_BURST`
 
 ## Expected outcomes

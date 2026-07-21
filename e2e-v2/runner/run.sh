@@ -31,9 +31,6 @@ MAX_WAIT_SECONDS=${MAX_WAIT_SECONDS:-180}
 METRICS_BIND_ADDRESS=${METRICS_BIND_ADDRESS:-8090}
 HEALTH_PROBE_BIND_ADDRESS=${HEALTH_PROBE_BIND_ADDRESS:-8081}
 ENABLE_LEADER_ELECTION=${ENABLE_LEADER_ELECTION:-false}
-ENABLE_CACHE_PERSISTENCE=${ENABLE_CACHE_PERSISTENCE:-false}
-CACHE_BATCH_INTERVAL=${CACHE_BATCH_INTERVAL:-2s}
-CACHE_BATCH_SIZE=${CACHE_BATCH_SIZE:-20}
 MAX_CONCURRENT_RECONCILES=${MAX_CONCURRENT_RECONCILES:-1}
 AWS_RATE_LIMIT_QPS=${AWS_RATE_LIMIT_QPS:-10}
 AWS_RATE_LIMIT_BURST=${AWS_RATE_LIMIT_BURST:-20}
@@ -130,7 +127,7 @@ deploy_mock() {
 
 deploy_controller() {
   export CONTROLLER_IMAGE CONTROLLER_NAMESPACE ANNOTATION_KEY METRICS_BIND_ADDRESS HEALTH_PROBE_BIND_ADDRESS
-  export ENABLE_LEADER_ELECTION ENABLE_CACHE_PERSISTENCE CACHE_BATCH_INTERVAL CACHE_BATCH_SIZE
+  export ENABLE_LEADER_ELECTION
   export MAX_CONCURRENT_RECONCILES AWS_RATE_LIMIT_QPS AWS_RATE_LIMIT_BURST
   export AWS_ENDPOINT_URL="$CONTROLLER_AWS_ENDPOINT"
   export AWS_REGION AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
@@ -283,19 +280,6 @@ EOF
     fi
   done
 
-  # Verify cache ConfigMap contains entry with Pod UID
-  log_info "Checking cache ConfigMap for Pod UID validation"
-  local cache_entry
-  cache_entry=$(kubectl -n "$CONTROLLER_NAMESPACE" get configmap eni-tagger-cache -o jsonpath="{.data['${pod2_ip}']}" 2>/dev/null || echo "{}")
-
-  if echo "$cache_entry" | jq -e ".pod_uid == \"${pod2_uid}\"" >/dev/null 2>&1; then
-    log_info "✓ Cache entry contains correct Pod UID"
-  else
-    log_warn "Cache entry format: $cache_entry"
-    log_warn "Expected pod_uid: ${pod2_uid}"
-    # Don't fail - cache might not be persisted yet or ConfigMap persistence disabled
-  fi
-
   # Delete the pod to trigger cache invalidation
   log_info "Deleting ${pod2_name} to test cache invalidation"
   kubectl -n "$CONTROLLER_NAMESPACE" delete pod "$pod2_name" --wait=true --timeout=60s
@@ -310,18 +294,6 @@ EOF
       exit 1
     fi
   done
-
-  # Verify cache entry was invalidated (should be removed from ConfigMap)
-  log_info "Verifying cache invalidation"
-  local cache_after_delete
-  cache_after_delete=$(kubectl -n "$CONTROLLER_NAMESPACE" get configmap eni-tagger-cache -o jsonpath="{.data['${pod2_ip}']}" 2>/dev/null || echo "")
-
-  if [ -z "$cache_after_delete" ]; then
-    log_info "✓ Cache entry correctly invalidated (removed from ConfigMap)"
-  else
-    log_warn "Cache entry still present after deletion (may be expected if another pod has same IP)"
-    log_warn "Cache entry: $cache_after_delete"
-  fi
 
   # Create a third pod to simulate the IP reuse scenario
   local pod3_name="e2e-cache-reuse-pod"
@@ -365,20 +337,22 @@ EOF
   # the cache should NOT reuse the old entry because Pod UIDs differ
   if [ "$pod3_ip" = "$pod2_ip" ]; then
     log_info "✓ IP reuse detected! Pod3 has same IP as Pod2: ${pod3_ip}"
-    log_info "  This is the ideal scenario to test UID-based cache validation"
+    log_info "  UID-based cache validation must refresh the entry for the new pod"
 
-    # Check that cache entry has new UID, not old one
-    sleep 5  # Give controller time to reconcile
-    local cache_pod3
-    cache_pod3=$(kubectl -n "$CONTROLLER_NAMESPACE" get configmap eni-tagger-cache -o jsonpath="{.data['${pod3_ip}']}" 2>/dev/null || echo "{}")
-
-    if echo "$cache_pod3" | jq -e ".pod_uid == \"${pod3_uid}\"" >/dev/null 2>&1; then
-      log_info "✓ Cache correctly updated with new Pod UID (${pod3_uid})"
-      log_info "✓ Smart cache IP reuse test PASSED"
-    else
-      log_error "Cache entry has wrong UID! Expected: ${pod3_uid}, Got: $cache_pod3"
-      exit 1
-    fi
+    # The cache is in-memory only; verify externally-visible behavior: the new
+    # pod must still get tagged (a stale cache hit would tag the wrong ENI or
+    # skip tagging).
+    waited=0
+    until kubectl -n "$CONTROLLER_NAMESPACE" get pod "$pod3_name" -o jsonpath='{.status.conditions[?(@.type=="eni-tagger.io/tagged")].status}' 2>/dev/null | grep -q "True"; do
+      sleep 3
+      waited=$((waited + 3))
+      if [ $waited -ge "$MAX_WAIT_SECONDS" ]; then
+        log_error "Pod ${pod3_name} (reused IP) was not tagged after ${MAX_WAIT_SECONDS} seconds"
+        exit 1
+      fi
+    done
+    log_info "✓ Reused-IP pod tagged successfully with new UID (${pod3_uid})"
+    log_info "✓ Smart cache IP reuse test PASSED"
   else
     log_info "Pods have different IPs (${pod2_ip} vs ${pod3_ip})"
     log_info "IP reuse not observed, but cache invalidation was verified"

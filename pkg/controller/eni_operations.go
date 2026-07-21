@@ -11,11 +11,11 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 )
 
-// retryUntagENI retries untag operations with exponential backoff and context cancellation support
+// retryUntagENI removes tags from an ENI. The AWS client already retries
+// transient failures internally with backoff; wrapping it in another retry
+// loop multiplied attempts (up to 9) and amplified throttling.
 func (r *PodReconciler) retryUntagENI(ctx context.Context, eniID string, tags []string) error {
-	return retryWithBackoff(ctx, maxUntagRetries, initialRetryBackoff, retryBackoffMultiplier, func() error {
-		return r.AWSClient.UntagENI(ctx, eniID, tags)
-	})
+	return r.AWSClient.UntagENI(ctx, eniID, tags)
 }
 
 // getENIInfo retrieves ENI information for a given IP address.
@@ -125,6 +125,13 @@ func (r *PodReconciler) applyENITags(ctx context.Context, pod *corev1.Pod, eniIn
 			if err := r.retryUntagENI(ctx, eniInfo.ID, diff.toRemove); err != nil {
 				return fmt.Errorf("failed to untag ENI %s after %d attempts (removed %d tags): %w", eniInfo.ID, maxUntagRetries, len(diff.toRemove), err)
 			}
+		}
+
+		// Keep the cached ENI snapshot's tags current: hash-based conflict
+		// detection and deletion-time ownership checks read tags from the
+		// cache, which otherwise still reflects the pre-tagging state.
+		if r.ENICache != nil {
+			r.ENICache.UpdateTags(pod.Status.PodIP, string(pod.UID), tagsWithHash, diff.toRemove)
 		}
 
 		logger.Info("Applied tags to ENI", "eniID", eniInfo.ID, "added", len(tagsWithHash), "removed", len(diff.toRemove))

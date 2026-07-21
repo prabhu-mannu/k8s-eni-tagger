@@ -90,7 +90,7 @@ The controller will apply these tags to the Pod's ENI in AWS.
 | `--subnet-ids`                | `""`                 | Comma-separated list of allowed Subnet IDs.                                  |
 | `--allow-shared-eni-tagging`  | `false`              | Allow tagging of shared ENIs.                                                |
 | `--enable-eni-cache`          | `true`               | Enable in-memory ENI caching.                                                |
-| `--enable-cache-configmap`    | `false`              | **Experimental.** Enable ConfigMap persistence for ENI cache. AWS remains the source of truth; persistence is best-effort and may drop updates under load. |
+| `--vpc-id`                    | `""`                 | Scope ENI lookups to a single VPC (e.g., `vpc-0abc123`). Strongly recommended: private IPs are not unique across VPCs in a region. |
 | `--aws-rate-limit-qps`        | `10`                 | AWS API rate limit (requests per second).                                    |
 | `--aws-rate-limit-burst`      | `20`                 | AWS API rate limit burst.                                                    |
 | `--pprof-bind-address`        | `0` (disabled)       | Address to bind pprof endpoint.                                              |
@@ -249,7 +249,6 @@ graph TD
         Reconciler -->|3. Check| ENICache[ENI Cache]
         Reconciler -->|4. Parse| Annotation[Annotation Parser]
         Reconciler -->|5. Resolve| AWS[AWS Client]
-        ENICache -.->|Persist| ConfigMap[Cache ConfigMap]
     end
     AWS -->|DescribeNetworkInterfaces| EC2[AWS EC2 API]
     AWS -->|CreateTags/DeleteTags| EC2
@@ -259,7 +258,7 @@ graph TD
 
 - **Pod Reconciler**: Watches Pod events, parses annotations, resolves ENIs, and syncs tags.
 - **AWS Client**: Handles EC2 API calls with rate limiting and retries (each attempt re-checks the rate limiter with jittered backoff on retryable errors).
-- **ENI Cache**: In-memory ENI lookups, with optional **experimental** ConfigMap persistence to warm the cache across restarts. AWS is the source of truth; the ConfigMap is treated as best-effort and Pod-UID-validated on read.
+- **ENI Cache**: In-memory ENI lookups, validated by Pod UID and invalidated on pod deletion. On startup the cache is warmed with batched `DescribeNetworkInterfaces` calls (up to 200 IPs per call), so restarts are cheap without any persistence. AWS is always the source of truth.
 - **Metrics & Health**: Prometheus `/metrics` and health probes `/healthz`, `/readyz`. AWS health checks latch after a configurable number of successes (default 3), serialize concurrent probes, and use jittered backoff for retries.
 
 ---

@@ -12,26 +12,26 @@ import (
 
 // Config holds all application configuration
 type Config struct {
-	MetricsBindAddress      string        `mapstructure:"metrics-bind-address"`
-	HealthProbeBindAddress  string        `mapstructure:"health-probe-bind-address"`
-	EnableLeaderElection    bool          `mapstructure:"leader-elect"`
-	AnnotationKey           string        `mapstructure:"annotation-key"`
-	MaxConcurrentReconciles int           `mapstructure:"max-concurrent-reconciles"`
-	DryRun                  bool          `mapstructure:"dry-run"`
-	WatchNamespace          string        `mapstructure:"watch-namespace"`
-	PrintVersion            bool          `mapstructure:"version"`
-	SubnetIDs               []string      `mapstructure:"subnet-ids"`
-	AllowSharedENITagging   bool          `mapstructure:"allow-shared-eni-tagging"`
-	EnableENICache          bool          `mapstructure:"enable-eni-cache"`
-	EnableCacheConfigMap    bool          `mapstructure:"enable-cache-configmap"`
-	CacheBatchInterval      time.Duration `mapstructure:"cache-batch-interval"`
-	CacheBatchSize          int           `mapstructure:"cache-batch-size"`
-	AWSRateLimitQPS         float64       `mapstructure:"aws-rate-limit-qps"`
-	AWSRateLimitBurst       int           `mapstructure:"aws-rate-limit-burst"`
-	PprofBindAddress        string        `mapstructure:"pprof-bind-address"`
-	TagNamespace            string        `mapstructure:"tag-namespace"`
-	PodRateLimitQPS         float64       `mapstructure:"pod-rate-limit-qps"`
-	PodRateLimitBurst       int           `mapstructure:"pod-rate-limit-burst"`
+	MetricsBindAddress      string   `mapstructure:"metrics-bind-address"`
+	HealthProbeBindAddress  string   `mapstructure:"health-probe-bind-address"`
+	EnableLeaderElection    bool     `mapstructure:"leader-elect"`
+	AnnotationKey           string   `mapstructure:"annotation-key"`
+	MaxConcurrentReconciles int      `mapstructure:"max-concurrent-reconciles"`
+	DryRun                  bool     `mapstructure:"dry-run"`
+	WatchNamespace          string   `mapstructure:"watch-namespace"`
+	PrintVersion            bool     `mapstructure:"version"`
+	SubnetIDs               []string `mapstructure:"subnet-ids"`
+	AllowSharedENITagging   bool     `mapstructure:"allow-shared-eni-tagging"`
+	EnableENICache          bool     `mapstructure:"enable-eni-cache"`
+	// VPCID scopes ENI lookups to a single VPC. Strongly recommended: private
+	// IPs are not unique across VPCs in a region.
+	VPCID             string  `mapstructure:"vpc-id"`
+	AWSRateLimitQPS   float64 `mapstructure:"aws-rate-limit-qps"`
+	AWSRateLimitBurst int     `mapstructure:"aws-rate-limit-burst"`
+	PprofBindAddress  string  `mapstructure:"pprof-bind-address"`
+	TagNamespace      string  `mapstructure:"tag-namespace"`
+	PodRateLimitQPS   float64 `mapstructure:"pod-rate-limit-qps"`
+	PodRateLimitBurst int     `mapstructure:"pod-rate-limit-burst"`
 	// RateLimiterCleanupInterval defines how often to run cleanup of stale per-pod rate limiters.
 	// The cleanup threshold is automatically set to 5x this interval (threshold = interval * 5).
 	// For example, with a 1m interval, rate limiters unused for 5+ minutes will be cleaned up.
@@ -112,6 +112,11 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("annotation-key cannot be empty")
 	}
 
+	// Validate VPC ID format
+	if cfg.VPCID != "" && !strings.HasPrefix(cfg.VPCID, "vpc-") {
+		return nil, fmt.Errorf("invalid vpc-id format: %s", cfg.VPCID)
+	}
+
 	// Validate tag namespace
 	// Valid values: "" (disabled), "enable" (enabled). Any other value is treated as disabled with a warning.
 	if cfg.TagNamespace != "" && cfg.TagNamespace != "enable" {
@@ -158,9 +163,9 @@ func defineFlags(v *viper.Viper) {
 
 	// ENI Cache flags
 	pflag.Bool("enable-eni-cache", true, "Enable in-memory ENI caching (cached until pod deletion).")
-	pflag.Bool("enable-cache-configmap", false, "Enable ConfigMap persistence for ENI cache (survives restarts).")
-	pflag.Duration("cache-batch-interval", 2*time.Second, "Batch interval for ConfigMap cache persistence (e.g., 2s).")
-	pflag.Int("cache-batch-size", 20, "Batch size for ConfigMap cache persistence.")
+
+	// VPC scoping flag
+	pflag.String("vpc-id", "", "Scope ENI lookups to this VPC ID (e.g., vpc-0abc123). Strongly recommended: private IPs are not unique across VPCs in a region.")
 
 	// Rate limiting flags
 	pflag.Float64("aws-rate-limit-qps", 10, "AWS API rate limit (requests per second).")
@@ -192,9 +197,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("subnet-ids", "")
 	v.SetDefault("allow-shared-eni-tagging", false)
 	v.SetDefault("enable-eni-cache", true)
-	v.SetDefault("enable-cache-configmap", false)
-	v.SetDefault("cache-batch-interval", 2*time.Second)
-	v.SetDefault("cache-batch-size", 20)
+	v.SetDefault("vpc-id", "")
 	v.SetDefault("aws-rate-limit-qps", 10.0)
 	v.SetDefault("aws-rate-limit-burst", 20)
 	v.SetDefault("pprof-bind-address", "0")

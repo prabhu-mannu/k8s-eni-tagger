@@ -26,16 +26,6 @@ rules:
   verbs: ["create", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: k8s-eni-tagger-cache
-  namespace: ${CONTROLLER_NAMESPACE}
-rules:
-- apiGroups: [""]
-  resources: ["configmaps"]
-  verbs: ["get", "list", "watch", "create", "update", "patch"]
----
-apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
   name: k8s-eni-tagger-rolebinding
@@ -43,20 +33,6 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: k8s-eni-tagger-role
-subjects:
-- kind: ServiceAccount
-  name: k8s-eni-tagger
-  namespace: ${CONTROLLER_NAMESPACE}
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: k8s-eni-tagger-cache
-  namespace: ${CONTROLLER_NAMESPACE}
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: k8s-eni-tagger-cache
 subjects:
 - kind: ServiceAccount
   name: k8s-eni-tagger
@@ -92,9 +68,6 @@ spec:
         - --health-probe-bind-address=${HEALTH_PROBE_BIND_ADDRESS}
         - --leader-elect=${ENABLE_LEADER_ELECTION}
         - --enable-eni-cache=true
-        - --enable-cache-configmap=${ENABLE_CACHE_PERSISTENCE}
-        - --cache-batch-interval=${CACHE_BATCH_INTERVAL}
-        - --cache-batch-size=${CACHE_BATCH_SIZE}
         - --max-concurrent-reconciles=${MAX_CONCURRENT_RECONCILES}
         - --aws-rate-limit-qps=${AWS_RATE_LIMIT_QPS}
         - --aws-rate-limit-burst=${AWS_RATE_LIMIT_BURST}

@@ -185,9 +185,7 @@ config:
 | `config.subnetIDs` | Comma-separated allowed subnet IDs | `""` |
 | `config.allowSharedENITagging` | Allow tagging shared ENIs (WARNING) | `false` |
 | `config.enableENICache` | Enable in-memory ENI cache | `true` |
-| `config.enableCacheConfigMap` | Enable ConfigMap cache persistence | `false` |
-| `config.cacheBatchInterval` | Batch interval for ConfigMap cache persistence | `2s` |
-| `config.cacheBatchSize` | Batch size for ConfigMap cache persistence | `20` |
+| `config.vpcID` | Scope ENI lookups to a single VPC (strongly recommended) | `""` |
 | `config.awsRateLimitQPS` | AWS API rate limit (QPS) | `10` |
 | `config.awsRateLimitBurst` | AWS API burst limit | `20` |
 | `config.pprofBindAddress` | Pprof profiling endpoint (0=disabled) | `"0"` |

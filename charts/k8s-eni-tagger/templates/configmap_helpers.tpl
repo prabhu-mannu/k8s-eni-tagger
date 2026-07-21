@@ -19,9 +19,7 @@ ENI_TAGGER_HEALTH_PROBE_BIND_ADDRESS: {{ $c.healthProbeBindAddress | quote }}
 ENI_TAGGER_SUBNET_IDS: {{ $c.subnetIDs | quote }}
 ENI_TAGGER_ALLOW_SHARED_ENI_TAGGING: {{ $c.allowSharedENITagging | quote }}
 ENI_TAGGER_ENABLE_ENI_CACHE: {{ $c.enableENICache | quote }}
-ENI_TAGGER_ENABLE_CACHE_CONFIGMAP: {{ $c.enableCacheConfigMap | quote }}
-ENI_TAGGER_CACHE_BATCH_INTERVAL: {{ $c.cacheBatchInterval | quote }}
-ENI_TAGGER_CACHE_BATCH_SIZE: {{ $c.cacheBatchSize | quote }}
+ENI_TAGGER_VPC_ID: {{ $c.vpcID | quote }}
 ENI_TAGGER_AWS_RATE_LIMIT_QPS: {{ $c.awsRateLimitQPS | quote }}
 ENI_TAGGER_AWS_RATE_LIMIT_BURST: {{ $c.awsRateLimitBurst | quote }}
 ENI_TAGGER_PPROF_BIND_ADDRESS: {{ $c.pprofBindAddress | quote }}

@@ -43,6 +43,7 @@ type ENIInfo struct {
 // Client defines the interface for AWS operations
 type Client interface {
 	GetENIInfoByIP(ctx context.Context, ip string) (*ENIInfo, error)
+	GetENIInfosByIPs(ctx context.Context, ips []string) (map[string]*ENIInfo, error)
 	TagENI(ctx context.Context, eniID string, tags map[string]string) error
 	UntagENI(ctx context.Context, eniID string, tagKeys []string) error
 	GetEC2Client() *ec2.Client
@@ -202,6 +203,20 @@ func newRateLimiter(qps float64, burst int) (*rate.Limiter, error) {
 type defaultClient struct {
 	ec2Client   EC2API
 	rateLimiter *rate.Limiter
+	// vpcID, when non-empty, scopes all DescribeNetworkInterfaces calls to a
+	// single VPC. Private IPs are not unique across VPCs in a region, so
+	// without this an IP lookup can match an ENI in an unrelated VPC.
+	vpcID string
+}
+
+// ClientOption customizes client construction
+type ClientOption func(*defaultClient)
+
+// WithVPCID scopes ENI lookups to the given VPC ID
+func WithVPCID(vpcID string) ClientOption {
+	return func(c *defaultClient) {
+		c.vpcID = vpcID
+	}
 }
 
 const (
@@ -217,7 +232,7 @@ func NewClient(ctx context.Context) (Client, error) {
 }
 
 // NewClientWithRateLimiter creates a new AWS client with custom rate limiting
-func NewClientWithRateLimiter(ctx context.Context, rlConfig RateLimitConfig) (Client, error) {
+func NewClientWithRateLimiter(ctx context.Context, rlConfig RateLimitConfig, opts ...ClientOption) (Client, error) {
 	cfg, err := config.LoadDefaultConfig(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("unable to load SDK config: %w", err)
@@ -247,10 +262,14 @@ func NewClientWithRateLimiter(ctx context.Context, rlConfig RateLimitConfig) (Cl
 		})
 	}
 
-	return &defaultClient{
+	c := &defaultClient{
 		ec2Client:   ec2.NewFromConfig(cfg, ec2Options...),
 		rateLimiter: limiter,
-	}, nil
+	}
+	for _, opt := range opts {
+		opt(c)
+	}
+	return c, nil
 }
 
 // GetEC2Client returns the underlying EC2 client for sharing with other components
@@ -276,12 +295,7 @@ func (c *defaultClient) GetENIInfoByIP(ctx context.Context, ip string) (*ENIInfo
 	}()
 
 	input := &ec2.DescribeNetworkInterfacesInput{
-		Filters: []types.Filter{
-			{
-				Name:   aws.String("private-ip-address"),
-				Values: []string{ip},
-			},
-		},
+		Filters: c.ipFilters([]string{ip}),
 	}
 
 	var result *ec2.DescribeNetworkInterfacesOutput
@@ -312,9 +326,41 @@ func (c *defaultClient) GetENIInfoByIP(ctx context.Context, ip string) (*ENIInfo
 		return nil, fmt.Errorf("no ENI found for IP %s (pod may be using host network or Fargate)", ip)
 	}
 
-	// In case of multiple matches (unlikely for private IP in same VPC), return the first one
-	eni := result.NetworkInterfaces[0]
+	// Private IPs are only unique within a VPC. Multiple matches mean the
+	// lookup spans VPCs (or is otherwise ambiguous); tagging the wrong ENI is
+	// worse than failing, so refuse instead of picking one.
+	if len(result.NetworkInterfaces) > 1 {
+		ids := make([]string, 0, len(result.NetworkInterfaces))
+		for _, eni := range result.NetworkInterfaces {
+			ids = append(ids, aws.ToString(eni.NetworkInterfaceId))
+		}
+		return nil, fmt.Errorf("multiple ENIs (%s) match IP %s; set --vpc-id to scope lookups to a single VPC", strings.Join(ids, ", "), ip)
+	}
 
+	return eniToInfo(result.NetworkInterfaces[0]), nil
+}
+
+// ipFilters builds DescribeNetworkInterfaces filters for the given private
+// IPs, scoped to the configured VPC when set.
+func (c *defaultClient) ipFilters(ips []string) []types.Filter {
+	filters := []types.Filter{
+		{
+			Name:   aws.String("private-ip-address"),
+			Values: ips,
+		},
+	}
+	if c.vpcID != "" {
+		filters = append(filters, types.Filter{
+			Name:   aws.String("vpc-id"),
+			Values: []string{c.vpcID},
+		})
+	}
+	return filters
+}
+
+// eniToInfo converts an EC2 network interface into an ENIInfo, including the
+// shared-ENI heuristics.
+func eniToInfo(eni types.NetworkInterface) *ENIInfo {
 	tags := make(map[string]string)
 	for _, t := range eni.TagSet {
 		if t.Key != nil && t.Value != nil {
@@ -352,7 +398,84 @@ func (c *defaultClient) GetENIInfoByIP(ctx context.Context, ip string) (*ENIInfo
 		info.IsShared = false
 	}
 
-	return info, nil
+	return info
+}
+
+// describeIPBatchSize is the maximum number of filter values accepted per
+// DescribeNetworkInterfaces call.
+const describeIPBatchSize = 200
+
+// GetENIInfosByIPs resolves many private IPs to ENIs in batches of up to 200
+// IPs per DescribeNetworkInterfaces call. It is used for cold-start cache
+// warmup: 5000 pods resolve in ~25 API calls instead of 5000.
+//
+// The result maps each found IP to its ENI. IPs with no match are simply
+// absent (callers fall back to per-IP lookup); IPs matched by more than one
+// ENI are also omitted so the per-IP path can surface the ambiguity error.
+func (c *defaultClient) GetENIInfosByIPs(ctx context.Context, ips []string) (map[string]*ENIInfo, error) {
+	result := make(map[string]*ENIInfo, len(ips))
+	ambiguous := make(map[string]bool)
+
+	for start := 0; start < len(ips); start += describeIPBatchSize {
+		end := start + describeIPBatchSize
+		if end > len(ips) {
+			end = len(ips)
+		}
+		batch := ips[start:end]
+		requested := make(map[string]bool, len(batch))
+		for _, ip := range batch {
+			requested[ip] = true
+		}
+
+		input := &ec2.DescribeNetworkInterfacesInput{
+			Filters: c.ipFilters(batch),
+		}
+
+		for {
+			apiStart := time.Now()
+			status := "success"
+
+			var page *ec2.DescribeNetworkInterfacesOutput
+			err := c.doWithRetry(ctx, "DescribeNetworkInterfaces", awsAPIMaxAttempts, func(ctx context.Context) error {
+				if err := c.rateLimiter.Wait(ctx); err != nil {
+					return fmt.Errorf("rate limiter wait: %w", err)
+				}
+				var callErr error
+				page, callErr = c.ec2Client.DescribeNetworkInterfaces(ctx, input)
+				return callErr
+			})
+			if err != nil {
+				status = "error"
+			}
+			metrics.AWSAPILatency.WithLabelValues("DescribeNetworkInterfaces", status).Observe(time.Since(apiStart).Seconds())
+			if err != nil {
+				return nil, fmt.Errorf("failed to describe network interfaces batch: %w", err)
+			}
+
+			for _, eni := range page.NetworkInterfaces {
+				info := eniToInfo(eni)
+				for _, addr := range eni.PrivateIpAddresses {
+					ip := aws.ToString(addr.PrivateIpAddress)
+					if !requested[ip] || ambiguous[ip] {
+						continue
+					}
+					if existing, ok := result[ip]; ok && existing.ID != info.ID {
+						ambiguous[ip] = true
+						delete(result, ip)
+						continue
+					}
+					result[ip] = info
+				}
+			}
+
+			if page.NextToken == nil {
+				break
+			}
+			input.NextToken = page.NextToken
+		}
+	}
+
+	return result, nil
 }
 
 // TagENI adds tags to an ENI

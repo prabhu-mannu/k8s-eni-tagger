@@ -35,6 +35,14 @@ func (m *MockAWSClient) GetENIInfoByIP(ctx context.Context, ip string) (*aws.ENI
 	return args.Get(0).(*aws.ENIInfo), args.Error(1)
 }
 
+func (m *MockAWSClient) GetENIInfosByIPs(ctx context.Context, ips []string) (map[string]*aws.ENIInfo, error) {
+	args := m.Called(ctx, ips)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(map[string]*aws.ENIInfo), args.Error(1)
+}
+
 func (m *MockAWSClient) TagENI(ctx context.Context, eniID string, tags map[string]string) error {
 	args := m.Called(ctx, eniID, tags)
 	return args.Error(0)

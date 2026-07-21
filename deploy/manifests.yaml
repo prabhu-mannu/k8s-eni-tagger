@@ -67,16 +67,6 @@ rules:
   verbs: ["create", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: k8s-eni-tagger-cache
-  namespace: default
-rules:
-- apiGroups: [""]
-  resources: ["configmaps"]
-  verbs: ["get", "list", "watch", "create", "update", "patch"]
----
-apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
   name: k8s-eni-tagger-rolebinding
@@ -87,20 +77,6 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: k8s-eni-tagger-role
-subjects:
-- kind: ServiceAccount
-  name: k8s-eni-tagger
-  namespace: default
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: k8s-eni-tagger-cache
-  namespace: default
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: k8s-eni-tagger-cache
 subjects:
 - kind: ServiceAccount
   name: k8s-eni-tagger
@@ -170,8 +146,8 @@ spec:
         # - --subnet-ids=subnet-12345678,subnet-23456789
         # To allow tagging of shared ENIs (dangerous), uncomment the following:
         # - --allow-shared-eni-tagging # WARNING: Be careful—can cause tag thrash on multi-tenant clusters (env: ENI_TAGGER_ALLOW_SHARED_ENI_TAGGING)
-        - --cache-batch-interval=2s # ConfigMap cache commit interval when persistence is enabled (env: ENI_TAGGER_CACHE_BATCH_INTERVAL)
-        - --cache-batch-size=20 # Max batch size for cache flushes to ConfigMap (env: ENI_TAGGER_CACHE_BATCH_SIZE)
+        # Strongly recommended: scope ENI lookups to your VPC (env: ENI_TAGGER_VPC_ID)
+        # - --vpc-id=vpc-0abc1234567890def
         - --aws-rate-limit-qps=10 # AWS API QPS rate limiting; bump for larger clusters (env: ENI_TAGGER_AWS_RATE_LIMIT_QPS)
         - --aws-rate-limit-burst=20 # AWS API burst size (env: ENI_TAGGER_AWS_RATE_LIMIT_BURST)
         - --pprof-bind-address=0 # pprof can be enabled by setting to a port e.g. 6060 (env: ENI_TAGGER_PPROF_BIND_ADDRESS)

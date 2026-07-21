@@ -55,16 +55,4 @@ spec:
       ports:
         - protocol: TCP
           port: 443
-    {{- if .Values.config.enableCacheConfigMap }}
-    # Allow access to etcd for ConfigMap operations
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-      ports:
-        - protocol: TCP
-          port: 2379
-        - protocol: TCP
-          port: 2380
-    {{- end }}
 {{- end }}

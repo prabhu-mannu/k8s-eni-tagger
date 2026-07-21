@@ -15,7 +15,6 @@ graph TD
         Reconciler -->|3. Check| ENICache[ENI Cache]
         Reconciler -->|4. Parse| Annotation[Annotation Parser]
         Reconciler -->|5. Resolve| AWS[AWS Client]
-        ENICache -.->|Persist| ConfigMap[Cache ConfigMap]
     end
 
     AWS -->|DescribeNetworkInterfaces| EC2[AWS EC2 API]
@@ -40,7 +39,7 @@ graph TD
 4.  **ENI Cache**:
     - Caches ENI IDs resolved from Pod IPs.
     - **Lifecycle-based**: Cache entries are invalidated only when the Pod is deleted (not TTL-based). This ensures consistency and reduces unnecessary AWS API calls.
-    - Optional **ConfigMap Persistence** (*experimental*): Best-effort warm-up of the in-memory cache across controller restarts. AWS remains the source of truth; persisted entries are Pod-UID-validated on read and are silently refreshed if stale. Updates may be dropped under load (see `k8s_eni_tagger_cache_persist_dropped_total`).
+    - **Cold-Start Warmup**: On startup, all annotated pod IPs are resolved with batched `DescribeNetworkInterfaces` calls (up to 200 IPs per call), so a controller restart costs ~N/200 AWS calls instead of N. AWS remains the source of truth; there is no cache persistence.
 5.  **Metrics Server**: Exposes Prometheus metrics (`/metrics`).
 6.  **Health Probes**: Exposes Liveness (`/healthz`) and Readiness (`/readyz`) endpoints. AWS connectivity checks latch after a configurable number of successes, serialize concurrent probes, and use jittered backoff on retries.
 

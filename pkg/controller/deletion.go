@@ -76,7 +76,9 @@ func (r *PodReconciler) handlePodDeletion(ctx context.Context, pod *corev1.Pod) 
 			logger.Error(err, "Failed to unmarshal last-applied-tags annotation, skipping cleanup", "annotation", LastAppliedAnnotationKey)
 		} else {
 			if len(lastAppliedTags) > 0 {
-				eniInfo, err := r.AWSClient.GetENIInfoByIP(ctx, pod.Status.PodIP)
+				// Read through the cache: the entry for this pod is almost
+				// certainly still present (it is invalidated only below).
+				eniInfo, err := r.getENIInfo(ctx, pod)
 				if err != nil {
 					logger.Error(err, "Failed to get ENI for cleanup, continuing with finalizer removal")
 				} else {

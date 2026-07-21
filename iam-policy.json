@@ -2,14 +2,21 @@
   "Version": "2012-10-17",
   "Statement": [
     {
+      "Sid": "ENIDescribePermissions",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:DescribeNetworkInterfaces"
+      ],
+      "Resource": "*"
+    },
+    {
       "Sid": "ENITaggingPermissions",
       "Effect": "Allow",
       "Action": [
-        "ec2:DescribeNetworkInterfaces",
         "ec2:CreateTags",
         "ec2:DeleteTags"
       ],
-      "Resource": "*"
+      "Resource": "arn:aws:ec2:*:*:network-interface/*"
     },
     {
       "Sid": "HealthCheckPermissions",

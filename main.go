@@ -6,7 +6,6 @@ import (
 	"net/http"
 	_ "net/http/pprof" // Register pprof handlers
 	"os"
-	"strings"
 	"sync"
 
 	"k8s-eni-tagger/pkg/aws"
@@ -15,6 +14,7 @@ import (
 	"k8s-eni-tagger/pkg/controller"
 	"k8s-eni-tagger/pkg/health"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -37,26 +37,6 @@ var (
 
 func init() {
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
-}
-
-// getControllerNamespace returns the namespace the controller is running in.
-// Priority:
-// 1. POD_NAMESPACE environment variable (when set via downward API)
-// 2. Service account namespace file (in-cluster default)
-// 3. Fallback: "default"
-func getControllerNamespace() string {
-	if ns := os.Getenv("POD_NAMESPACE"); ns != "" {
-		return ns
-	}
-
-	const namespacePath = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
-	if data, err := os.ReadFile(namespacePath); err == nil {
-		if ns := strings.TrimSpace(string(data)); ns != "" {
-			return ns
-		}
-	}
-
-	return "default"
 }
 
 func startPprof(addr string) {
@@ -110,13 +90,22 @@ func main() {
 		HealthProbeBindAddress: cfg.HealthProbeBindAddress,
 		LeaderElection:         cfg.EnableLeaderElection,
 		LeaderElectionID:       "k8s-eni-tagger.eni-tagger.io",
+		// The pod informer stores full objects for every watched pod; managed
+		// fields are pure overhead and stripping them significantly reduces
+		// memory on large clusters.
+		Cache: cache.Options{
+			DefaultTransform: func(obj interface{}) (interface{}, error) {
+				if o, ok := obj.(metav1.Object); ok {
+					o.SetManagedFields(nil)
+				}
+				return obj, nil
+			},
+		},
 	}
 
 	if cfg.WatchNamespace != "" {
-		mgrOptions.Cache = cache.Options{
-			DefaultNamespaces: map[string]cache.Config{
-				cfg.WatchNamespace: {},
-			},
+		mgrOptions.Cache.DefaultNamespaces = map[string]cache.Config{
+			cfg.WatchNamespace: {},
 		}
 	}
 
@@ -133,7 +122,14 @@ func main() {
 		QPS:   cfg.AWSRateLimitQPS,
 		Burst: cfg.AWSRateLimitBurst,
 	}
-	awsClient, err := aws.NewClientWithRateLimiter(ctx, rlConfig)
+	var awsOpts []aws.ClientOption
+	if cfg.VPCID != "" {
+		awsOpts = append(awsOpts, aws.WithVPCID(cfg.VPCID))
+		setupLog.Info("VPC scoping enabled for ENI lookups", "vpcID", cfg.VPCID)
+	} else {
+		setupLog.Info("WARNING: no --vpc-id configured; ENI lookups by private IP are not scoped to a VPC and will fail on cross-VPC IP collisions")
+	}
+	awsClient, err := aws.NewClientWithRateLimiter(ctx, rlConfig, awsOpts...)
 	if err != nil {
 		setupLog.Error(err, "unable to create AWS client")
 		os.Exit(1)
@@ -161,21 +157,20 @@ func main() {
 	var eniCache *enicache.ENICache
 	if cfg.EnableENICache {
 		eniCache = enicache.NewENICache(awsClient)
-		// Apply batch settings before enabling persistence
-		eniCache.SetBatchConfig(cfg.CacheBatchInterval, cfg.CacheBatchSize)
+		setupLog.Info("ENI caching enabled (lifecycle-based)")
 
-		// Add ConfigMap persistence if enabled
-		if cfg.EnableCacheConfigMap {
-			namespace := getControllerNamespace()
-			cmPersister := enicache.NewConfigMapPersister(mgr.GetClient(), namespace)
-			eniCache.WithConfigMapPersister(cmPersister)
-			if err := eniCache.LoadFromConfigMap(ctx); err != nil {
-				setupLog.Error(err, "Failed to load cache from ConfigMap, starting fresh")
-			}
-			setupLog.Info("ENI cache ConfigMap persistence enabled", "namespace", namespace)
+		// Warm the cache on startup with batched ENI lookups so a restart
+		// doesn't trigger one DescribeNetworkInterfaces call per pod.
+		warmup := &controller.CacheWarmup{
+			Client:        mgr.GetClient(),
+			AWSClient:     awsClient,
+			Cache:         eniCache,
+			AnnotationKey: cfg.AnnotationKey,
 		}
-
-		setupLog.Info("ENI caching enabled (lifecycle-based)", "configMapPersistence", cfg.EnableCacheConfigMap)
+		if err := mgr.Add(warmup); err != nil {
+			setupLog.Error(err, "unable to add ENI cache warmup runnable")
+			os.Exit(1)
+		}
 	}
 
 	podReconciler := &controller.PodReconciler{

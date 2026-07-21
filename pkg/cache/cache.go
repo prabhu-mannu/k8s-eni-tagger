@@ -3,28 +3,17 @@ package cache
 import (
 	"context"
 	"sync"
-	"time"
 
 	"k8s-eni-tagger/pkg/aws"
 	"k8s-eni-tagger/pkg/metrics"
 
-	"github.com/go-logr/logr"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 )
 
 // CachedEntry represents a cached ENI lookup with validation metadata.
-// An empty PodUID marks a legacy entry loaded during format migration; such
-// entries are treated as misses on lookup so they are refreshed (and rewritten
-// in the new format) on next access.
 type CachedEntry struct {
-	Info   *aws.ENIInfo `json:"info"`
-	PodUID string       `json:"pod_uid"`
-}
-
-// cacheUpdate represents a pending update to the ConfigMap
-type cacheUpdate struct {
-	ip    string
-	entry CachedEntry
+	Info   *aws.ENIInfo
+	PodUID string
 }
 
 // Cache defines the interface for ENI caching. The podUID parameter on
@@ -34,89 +23,30 @@ type cacheUpdate struct {
 type Cache interface {
 	GetENIInfoByIP(ctx context.Context, ip string, podUID string) (*aws.ENIInfo, error)
 	Invalidate(ctx context.Context, ip string, podUID string)
-	LoadFromConfigMap(ctx context.Context) error
-	WithConfigMapPersister(persister ConfigMapPersister) *ENICache
+	Seed(ip string, podUID string, info *aws.ENIInfo)
+	UpdateTags(ip string, podUID string, added map[string]string, removed []string)
 }
 
 // ENICache provides caching for ENI lookups based on pod lifecycle.
 // Since an ENI-to-IP mapping doesn't change during a pod's lifetime,
 // entries are cached until explicitly invalidated (on pod deletion).
 // This reduces AWS API calls significantly.
+//
+// Entries treat *aws.ENIInfo as immutable: UpdateTags replaces the Info
+// pointer (copy-on-write) rather than mutating it, so callers holding a
+// returned *ENIInfo never observe concurrent modification.
 type ENICache struct {
 	mu        sync.RWMutex
 	cache     map[string]CachedEntry
 	awsClient aws.Client
-
-	// ConfigMap persistence (optional)
-	cmPersister ConfigMapPersister
-
-	// Batching/rate limiting
-	updateQueue   chan cacheUpdate
-	stopWorker    chan struct{}
-	batchInterval time.Duration
-	batchSize     int
-	workerOnce    sync.Once
-}
-
-// ConfigMapPersister interface for optional ConfigMap persistence
-type ConfigMapPersister interface {
-	Load(ctx context.Context) (map[string]CachedEntry, error)
-	Save(ctx context.Context, ip string, entry CachedEntry) error
-	Delete(ctx context.Context, ip string) error
 }
 
 // NewENICache creates a new ENI cache
 func NewENICache(awsClient aws.Client) *ENICache {
-	c := &ENICache{
-		cache:         make(map[string]CachedEntry),
-		awsClient:     awsClient,
-		updateQueue:   make(chan cacheUpdate, 1000),
-		stopWorker:    make(chan struct{}),
-		batchInterval: 2 * time.Second, // configurable
-		batchSize:     20,              // configurable
+	return &ENICache{
+		cache:     make(map[string]CachedEntry),
+		awsClient: awsClient,
 	}
-	return c
-}
-
-// SetBatchConfig updates batching parameters. Call before enabling ConfigMap persistence.
-func (c *ENICache) SetBatchConfig(interval time.Duration, size int) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if interval > 0 {
-		c.batchInterval = interval
-	}
-	if size > 0 {
-		c.batchSize = size
-	}
-}
-
-// WithConfigMapPersister adds ConfigMap persistence to the cache
-func (c *ENICache) WithConfigMapPersister(persister ConfigMapPersister) *ENICache {
-	c.cmPersister = persister
-	c.ensureWorker()
-	return c
-}
-
-// LoadFromConfigMap loads cached entries from ConfigMap on startup
-func (c *ENICache) LoadFromConfigMap(ctx context.Context) error {
-	if c.cmPersister == nil {
-		return nil
-	}
-
-	logger := log.FromContext(ctx)
-	entries, err := c.cmPersister.Load(ctx)
-	if err != nil {
-		logger.Error(err, "Failed to load ENI cache from ConfigMap")
-		return err
-	}
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for ip, entry := range entries {
-		c.cache[ip] = entry
-	}
-	logger.Info("Loaded ENI cache from ConfigMap", "entries", len(entries))
-	return nil
 }
 
 // GetENIInfoByIP returns ENI info for an IP, using cache if available.
@@ -129,31 +59,24 @@ func (c *ENICache) GetENIInfoByIP(ctx context.Context, ip string, podUID string)
 	}
 	metrics.CacheMissesTotal.Inc()
 
-	// Cache miss, UID mismatch, or legacy migrated entry - call AWS API
+	// Cache miss or UID mismatch - call AWS API
 	info, err := c.awsClient.GetENIInfoByIP(ctx, ip)
 	if err != nil {
 		return nil, err
 	}
 
 	// Store in cache (persists until pod deletion)
-	c.set(ctx, ip, info, podUID)
+	c.set(ip, info, podUID)
 	return info, nil
 }
 
-// get retrieves from in-memory cache with validation. An empty cached PodUID
-// marks a legacy entry loaded during format migration and is always treated as
-// a miss to force a refresh under the new format.
+// get retrieves from in-memory cache with validation.
 func (c *ENICache) get(ctx context.Context, ip string, podUID string) (*aws.ENIInfo, bool) {
 	c.mu.RLock()
 	entry, ok := c.cache[ip]
 	c.mu.RUnlock()
 
 	if !ok {
-		return nil, false
-	}
-
-	if entry.PodUID == "" {
-		log.FromContext(ctx).V(1).Info("Cache entry has no PodUID (migrated legacy entry), refreshing", "ip", ip)
 		return nil, false
 	}
 
@@ -165,110 +88,75 @@ func (c *ENICache) get(ctx context.Context, ip string, podUID string) (*aws.ENII
 	return entry.Info, true
 }
 
-// set stores in in-memory cache and optionally persists to ConfigMap
-func (c *ENICache) set(ctx context.Context, ip string, info *aws.ENIInfo, podUID string) {
+// set stores in in-memory cache
+func (c *ENICache) set(ip string, info *aws.ENIInfo, podUID string) {
 	c.mu.Lock()
-	entry := CachedEntry{
+	defer c.mu.Unlock()
+	c.cache[ip] = CachedEntry{
 		Info:   info,
 		PodUID: podUID,
 	}
-	c.cache[ip] = entry
-	c.mu.Unlock()
+}
 
-	// Enqueue update for batching/rate limiting
-	if c.cmPersister != nil {
-		c.ensureWorker()
-		select {
-		case c.updateQueue <- cacheUpdate{ip: ip, entry: entry}:
-		default:
-			// Queue full: drop the persistence update. The in-memory cache is
-			// already updated; Pod-UID validation in get() catches any stale
-			// ConfigMap entry that survives a restart, so this is safe.
-			metrics.CachePersistDroppedTotal.Inc()
-			log.FromContext(ctx).Info("ConfigMap update queue full, dropping update", "ip", ip)
-		}
+// Seed pre-populates the cache with an entry, typically during cold-start
+// warmup. It never overwrites an existing entry: a concurrent reconcile may
+// already have stored a fresher result for the same IP.
+func (c *ENICache) Seed(ip string, podUID string, info *aws.ENIInfo) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, exists := c.cache[ip]; exists {
+		return
 	}
+	c.cache[ip] = CachedEntry{
+		Info:   info,
+		PodUID: podUID,
+	}
+}
+
+// UpdateTags applies a tag delta to the cached entry for ip, if present and
+// owned by podUID. The cached ENIInfo snapshot would otherwise keep the tags
+// observed at lookup time, which breaks hash-based conflict detection on
+// subsequent cache hits. The Info is replaced copy-on-write so readers holding
+// the previous pointer are unaffected.
+func (c *ENICache) UpdateTags(ip string, podUID string, added map[string]string, removed []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	entry, ok := c.cache[ip]
+	if !ok || entry.PodUID != podUID || entry.Info == nil {
+		return
+	}
+
+	newInfo := *entry.Info
+	newInfo.Tags = make(map[string]string, len(entry.Info.Tags)+len(added))
+	for k, v := range entry.Info.Tags {
+		newInfo.Tags[k] = v
+	}
+	for k, v := range added {
+		newInfo.Tags[k] = v
+	}
+	for _, k := range removed {
+		delete(newInfo.Tags, k)
+	}
+
+	entry.Info = &newInfo
+	c.cache[ip] = entry
 }
 
 // Invalidate removes an entry from the cache when the pod UID matches.
 func (c *ENICache) Invalidate(ctx context.Context, ip string, podUID string) {
-	logger := log.FromContext(ctx)
-
 	c.mu.Lock()
+	defer c.mu.Unlock()
+
 	entry, exists := c.cache[ip]
 	if !exists {
-		c.mu.Unlock()
 		return
 	}
 	if entry.PodUID != podUID {
-		c.mu.Unlock()
-		logger.V(1).Info("Skipped cache invalidation due to pod UID mismatch", "ip", ip, "cachedPodUID", entry.PodUID, "requestedPodUID", podUID)
+		log.FromContext(ctx).V(1).Info("Skipped cache invalidation due to pod UID mismatch", "ip", ip, "cachedPodUID", entry.PodUID, "requestedPodUID", podUID)
 		return
 	}
 	delete(c.cache, ip)
-	c.mu.Unlock()
-
-	if c.cmPersister != nil {
-		if err := c.cmPersister.Delete(ctx, ip); err != nil {
-			logger.Error(err, "Failed to delete ENI from ConfigMap, cache may grow unbounded", "ip", ip)
-		}
-	}
-}
-
-func (c *ENICache) ensureWorker() {
-	c.workerOnce.Do(func() {
-		go c.configMapWorker()
-	})
-}
-
-// configMapWorker batches and rate-limits ConfigMap updates
-func (c *ENICache) configMapWorker() {
-	logger := log.Log.WithName("eni-cache-worker")
-
-	// Copy batching config under lock to avoid race conditions
-	c.mu.RLock()
-	batchSize := c.batchSize
-	batchInterval := c.batchInterval
-	c.mu.RUnlock()
-
-	batch := make([]cacheUpdate, 0, batchSize)
-	ticker := time.NewTicker(batchInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-c.stopWorker:
-			return
-		case upd := <-c.updateQueue:
-			batch = append(batch, upd)
-			if len(batch) >= batchSize {
-				c.flushBatch(batch, logger)
-				batch = batch[:0]
-			}
-		case <-ticker.C:
-			if len(batch) > 0 {
-				c.flushBatch(batch, logger)
-				batch = batch[:0]
-			}
-		}
-	}
-}
-
-// flushBatch applies a batch of updates to the ConfigMap
-func (c *ENICache) flushBatch(batch []cacheUpdate, logger logr.Logger) {
-	if c.cmPersister == nil || len(batch) == 0 {
-		return
-	}
-
-	// Use timeout context to prevent hanging during shutdown
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	// Apply sets
-	for _, upd := range batch {
-		if err := c.cmPersister.Save(ctx, upd.ip, upd.entry); err != nil {
-			logger.Error(err, "Batch persist ENI to ConfigMap failed", "ip", upd.ip)
-		}
-	}
 }
 
 // Size returns the current cache size (for testing/metrics)

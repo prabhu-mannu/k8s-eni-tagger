@@ -55,7 +55,9 @@ config:
   
   # Cache configuration
   enableENICache: true
-  enableCacheConfigMap: false
+
+  # Scope ENI lookups to your VPC (strongly recommended)
+  # vpcID: vpc-0abc1234567890def
   
   # AWS API rate limiting
   awsRateLimitQPS: 20

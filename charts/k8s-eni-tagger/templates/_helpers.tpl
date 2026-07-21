@@ -70,9 +70,7 @@ false
 {{- $_ := set $data "ENI_TAGGER_HEALTH_PROBE_BIND_ADDRESS" $c.healthProbeBindAddress }}
 {{- $_ := set $data "ENI_TAGGER_ALLOW_SHARED_ENI_TAGGING" $c.allowSharedENITagging }}
 {{- $_ := set $data "ENI_TAGGER_ENABLE_ENI_CACHE" $c.enableENICache }}
-{{- $_ := set $data "ENI_TAGGER_ENABLE_CACHE_CONFIGMAP" $c.enableCacheConfigMap }}
-{{- $_ := set $data "ENI_TAGGER_CACHE_BATCH_INTERVAL" $c.cacheBatchInterval }}
-{{- $_ := set $data "ENI_TAGGER_CACHE_BATCH_SIZE" $c.cacheBatchSize }}
+{{- $_ := set $data "ENI_TAGGER_VPC_ID" $c.vpcID }}
 {{- $_ := set $data "ENI_TAGGER_AWS_RATE_LIMIT_QPS" $c.awsRateLimitQPS }}
 {{- $_ := set $data "ENI_TAGGER_AWS_RATE_LIMIT_BURST" $c.awsRateLimitBurst }}
 {{- $_ := set $data "ENI_TAGGER_PPROF_BIND_ADDRESS" $c.pprofBindAddress }}

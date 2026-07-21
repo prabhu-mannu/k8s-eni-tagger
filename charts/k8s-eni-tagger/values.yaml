@@ -144,11 +144,9 @@ config:
   allowSharedENITagging: false
   # Enable in-memory ENI caching (cached until pod deletion)
   enableENICache: true
-  # Enable ConfigMap persistence for ENI cache (survives restarts)
-  enableCacheConfigMap: false
-  # ConfigMap cache persistence batching
-  cacheBatchInterval: 2s
-  cacheBatchSize: 20
+  # Scope ENI lookups to a single VPC (strongly recommended: private IPs are
+  # not unique across VPCs in a region). Example: vpc-0abc1234567890def
+  vpcID: ""
   # AWS API rate limit (requests per second)
   awsRateLimitQPS: 10
   # AWS API rate limit burst size
